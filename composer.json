@@ -62,7 +62,7 @@
     },
     "scripts": {
         "ci:test:php:lint": [
-            "phplint --configuration .phplint.yml"
+            "phplint lint --configuration=.phplint.yml"
         ],
         "ci:test:php:analyse": [
             "phpstan analyse --configuration phpstan.neon --memory-limit=-1"
