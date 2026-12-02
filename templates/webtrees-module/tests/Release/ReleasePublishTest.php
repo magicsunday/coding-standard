@@ -541,11 +541,15 @@ final class ReleasePublishTest extends TestCase
 
     /**
      * The message after a refused push of the branch names the way on when the remote branch moved beyond the release
-     * commit in the meantime, and those steps lead to a publish that succeeds. The local branch is moved forward, the
-     * unchanged release tag is checked out again, and the second run pushes the tag of the release commit.
+     * commit in the meantime, and those steps lead to a publish that succeeds. The local branch is checked out and moved
+     * forward, the unchanged release tag is checked out again, and the second run pushes the tag of the release
+     * commit. The run may start on the branch or on the release tag, because the target accepts both.
+     *
+     * @param string $startingPoint The ref that is checked out when the first run starts
      */
     #[Test]
-    public function namesTheStepsThatLeadToAPublishWhenTheRemoteBranchMovedOn(): void
+    #[DataProvider('startingPointsOfTheRecovery')]
+    public function namesTheStepsThatLeadToAPublishWhenTheRemoteBranchMovedOn(string $startingPoint): void
     {
         $this->createRepositoryWithRemote();
         $this->installReleaseStateStub('');
@@ -554,14 +558,17 @@ final class ReleasePublishTest extends TestCase
 
         $this->git(['push', '--quiet', '--no-follow-tags', 'origin', 'main'], $module);
         $this->moveTheRemoteBranchBeyondTheReleaseCommit();
+        $this->git(['-c', 'advice.detachedHead=false', 'checkout', '--quiet', $startingPoint], $module);
 
         [$status, $output] = $this->publish();
 
         self::assertNotSame(0, $status, $output);
+        self::assertStringContainsString('git checkout main', $output);
         self::assertStringContainsString('git merge --ff-only origin/main', $output);
         self::assertStringContainsString('git checkout 9.9.9', $output);
         self::assertSame(['refs/heads/main'], $this->remoteRefs());
 
+        $this->git(['checkout', '--quiet', 'main'], $module);
         $this->git(['fetch', '--quiet', 'origin'], $module);
         $this->git(['merge', '--quiet', '--ff-only', 'origin/main'], $module);
         $this->git(['-c', 'advice.detachedHead=false', 'checkout', '--quiet', '9.9.9'], $module);
@@ -824,6 +831,20 @@ final class ReleasePublishTest extends TestCase
             'leading zero major'  => ['01.2.3'],
             'leading zero minor'  => ['1.02.3'],
             'leading zero patch'  => ['1.2.03'],
+        ];
+    }
+
+    /**
+     * Provides the refs that the first run of the publish target may start on. The branch is the usual start, and the
+     * release tag is the one that the message of the target about a mismatched HEAD leads to.
+     *
+     * @return array<string, array{string}> The ref by description
+     */
+    public static function startingPointsOfTheRecovery(): array
+    {
+        return [
+            'the branch'      => ['main'],
+            'the release tag' => ['9.9.9'],
         ];
     }
 
