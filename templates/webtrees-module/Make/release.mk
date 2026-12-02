@@ -537,6 +537,10 @@ release-publish:
 ## 2. Bump fails AFTER release-publish has succeeded (release is live, only
 ##    the post-release dev bump is missing — same recovery as case 1, the
 ##    release itself is unaffected and stays valid).
+##
+## 3. The push of the bump commit is refused (the commit was made, the push was
+##    not): the bump commit stays local and the release is unaffected. Land the
+##    bump commit on main, for example through a pull request.
 release-bump:
 	@if ! echo "$(VERSION)" | grep -qE '$(RELEASE_VERSION_PATTERN)'; then \
 		echo "$(RELEASE_VERSION_ERROR)"; \
