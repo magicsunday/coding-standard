@@ -509,7 +509,7 @@ final class ReleasePublishTest extends TestCase
     public function keepsTheTagLocalWhenThePushOfTheBranchIsRefused(): void
     {
         $this->createRepositoryWithRemote();
-        $this->installRemoteThatRefusesTheBranch();
+        $this->installRemoteThatRefuses('refs/heads/main');
         $this->installReleaseStateStub('');
 
         [$status, $output] = $this->publish();
@@ -520,20 +520,47 @@ final class ReleasePublishTest extends TestCase
     }
 
     /**
-     * A refused push of the bumped branch stops the target with a message and leaves the bump commit local.
+     * A refused push of the tag, after the branch was accepted, fails the target before a release is created. The
+     * branch stays on the remote without the release tag, the tag stays local and the archive is kept for the rerun.
+     */
+    #[Test]
+    public function keepsTheArchiveWhenThePushOfTheTagIsRefused(): void
+    {
+        $this->createRepositoryWithRemote();
+        $this->installRemoteThatRefuses('refs/tags/9.9.9');
+        $this->installReleaseStateStub('');
+
+        [$status, $output] = $this->publish();
+
+        self::assertNotSame(0, $status, $output);
+        self::assertStringNotContainsString('RELEASE_PUBLISHED', $output);
+        self::assertSame(['refs/heads/main'], $this->remoteRefs());
+        self::assertFileDoesNotExist($this->workDir . '/gh-calls');
+        self::assertFileExists($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
+     * A refused push of the bumped branch stops the target with a message and leaves the bump commit local. The new
+     * commit sits on the commit that the run started from, and the remote holds nothing.
      */
     #[Test]
     public function stopsWithAMessageWhenThePushOfTheBumpIsRefused(): void
     {
         $this->createRepositoryWithRemote();
-        $this->installRemoteThatRefusesTheBranch();
+        $this->installRemoteThatRefuses('refs/heads/main');
         $this->installStub('npm', "#!/bin/sh\nexit 0\n");
+
+        $module = $this->workDir . '/module';
+        $before = $this->git(['rev-parse', 'HEAD'], $module);
 
         [$status, $output] = $this->runTarget('release-bump');
 
         self::assertNotSame(0, $status);
         self::assertStringContainsString('the bump commit stays local', $output);
         self::assertSame([], $this->remoteRefs());
+        self::assertNotSame($before, $this->git(['rev-parse', 'HEAD'], $module));
+        self::assertSame($before, $this->git(['rev-parse', 'HEAD~1'], $module));
+        self::assertStringStartsWith('Bump version to', $this->git(['log', '-1', '--format=%s'], $module));
     }
 
     /**
@@ -868,20 +895,25 @@ final class ReleasePublishTest extends TestCase
     }
 
     /**
-     * Makes the bare remote refuse every update of main, the way a ruleset that waits for scan results does. The check
-     * runs per ref, so the update of a tag in the same push would pass. A hook that sees the whole push would refuse the
-     * tag as well and could not tell a combined push of branch and tag from two separate pushes.
+     * Makes the bare remote refuse every update of the given ref, the way a ruleset that waits for scan results does
+     * for the branch. The check runs per ref, so the update of the other ref in the same push would pass. A hook that
+     * sees the whole push would refuse both and could not tell a combined push of branch and tag from two separate
+     * pushes.
+     *
+     * @param string $ref The full name of the ref to refuse, for example refs/heads/main
      */
-    private function installRemoteThatRefusesTheBranch(): void
+    private function installRemoteThatRefuses(string $ref): void
     {
         $hook = $this->workDir . '/remote.git/hooks/update';
 
-        file_put_contents(
-            $hook,
-            "#!/bin/sh\nif [ \"\$1\" = refs/heads/main ]; then\n    echo 'refused by test' >&2\n    exit 1\nfi\nexit 0\n"
+        self::assertNotFalse(
+            file_put_contents(
+                $hook,
+                "#!/bin/sh\nif [ \"\$1\" = " . $ref . " ]; then\n    echo 'refused by test' >&2\n    exit 1\nfi\nexit 0\n"
+            )
         );
 
-        chmod($hook, 0o755);
+        self::assertTrue(chmod($hook, 0o755));
     }
 
     /**
