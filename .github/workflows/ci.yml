@@ -133,8 +133,8 @@ jobs:
             # PHP-version-dependent code, so running the group on all three
             # matrix legs would triple its real CI cost for zero additional
             # coverage. --exclude-group it on every leg except this
-            # repository's own floor (composer.json's `require.php`, '8.3 -
-            # 8.5') so the group still runs exactly once per CI run.
+            # repository's own floor (the lowest PHP minor that composer.json's
+            # `require.php` admits) so the group still runs exactly once per CI run.
             - name: PHPUnit
               run: composer ci:test:phpunit -- ${{ matrix.php != '8.3' && '--exclude-group js-packaging' || '' }} ${{ matrix.coverage != 'none' && '--coverage-text' || '' }}
 
