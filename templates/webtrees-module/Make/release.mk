@@ -476,6 +476,7 @@ release-publish:
 	@git push --no-follow-tags origin main || { \
 		echo "Error: the push of main was refused, so the tag $(VERSION) stays local."; \
 		echo "Land exactly this release commit on main, which a fast-forward does and a squash merge does not, and run release-publish again."; \
+		echo "If main moved beyond the release commit in the meantime, run 'git fetch origin', move main forward with 'git merge --ff-only origin/main' and check out the release tag again with 'git checkout $(VERSION)', because release-publish needs HEAD on the tagged commit. Then run release-publish again."; \
 		exit 1; }
 	# Name the release tag explicitly and switch off implicit tag following. --tags
 	# and push.followTags would also publish other local tags.

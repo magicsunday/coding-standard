@@ -540,6 +540,39 @@ final class ReleasePublishTest extends TestCase
     }
 
     /**
+     * The message after a refused push of the branch names the way on when the remote branch moved beyond the release
+     * commit in the meantime, and those steps lead to a publish that succeeds. The local branch is moved forward, the
+     * unchanged release tag is checked out again, and the second run pushes the tag of the release commit.
+     */
+    #[Test]
+    public function namesTheStepsThatLeadToAPublishWhenTheRemoteBranchMovedOn(): void
+    {
+        $this->createRepositoryWithRemote();
+        $this->installReleaseStateStub('');
+
+        $module = $this->workDir . '/module';
+
+        $this->git(['push', '--quiet', '--no-follow-tags', 'origin', 'main'], $module);
+        $this->moveTheRemoteBranchBeyondTheReleaseCommit();
+
+        [$status, $output] = $this->publish();
+
+        self::assertNotSame(0, $status, $output);
+        self::assertStringContainsString('git merge --ff-only origin/main', $output);
+        self::assertStringContainsString('git checkout 9.9.9', $output);
+        self::assertSame(['refs/heads/main'], $this->remoteRefs());
+
+        $this->git(['fetch', '--quiet', 'origin'], $module);
+        $this->git(['merge', '--quiet', '--ff-only', 'origin/main'], $module);
+        $this->git(['-c', 'advice.detachedHead=false', 'checkout', '--quiet', '9.9.9'], $module);
+
+        [$status, $output] = $this->publish();
+
+        self::assertSame(0, $status, $output);
+        self::assertSame(['refs/heads/main', 'refs/tags/9.9.9'], $this->remoteRefs());
+    }
+
+    /**
      * A refused push of the bumped branch stops the target with a message and leaves the bump commit local. The new
      * commit sits on the commit that the run started from, and the remote holds nothing.
      */
@@ -914,6 +947,22 @@ final class ReleasePublishTest extends TestCase
         );
 
         self::assertTrue(chmod($hook, 0o755));
+    }
+
+    /**
+     * Adds a commit to the branch of the bare remote through a second clone, the way a merge by someone else does after
+     * the release commit reached the branch.
+     */
+    private function moveTheRemoteBranchBeyondTheReleaseCommit(): void
+    {
+        $clone = $this->workDir . '/other';
+
+        $this->git(['clone', '--quiet', '--branch', 'main', $this->workDir . '/remote.git', $clone], $this->workDir);
+        $this->git(['config', 'user.name', 'Other Author'], $clone);
+        $this->git(['config', 'user.email', 'other@example.invalid'], $clone);
+        $this->git(['config', 'commit.gpgSign', 'false'], $clone);
+        $this->git(['commit', '--quiet', '--allow-empty', '-m', 'Later commit'], $clone);
+        $this->git(['push', '--quiet', 'origin', 'main'], $clone);
     }
 
     /**
