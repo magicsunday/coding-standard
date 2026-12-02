@@ -290,9 +290,10 @@ php-cs-fixer and rector all pass it through.
 
 **This is not a locale problem.** PHP 8.2 made these functions locale-independent,
 so the historical Turkish dotted-I bug (`strtoupper('i')` not yielding `'I'` under
-`tr_TR`) cannot occur on the `8.3 - 8.5` floor — verified by folding under an active
-`tr_TR.UTF-8` locale on 8.1, 8.3 and 8.5: only 8.1 still leaves `'i'` unfolded. The
-multi-byte behaviour above is what remains, and it is version-independent.
+`tr_TR`) cannot occur on any supported PHP version (8.3 and later). Verified by
+folding under an active `tr_TR.UTF-8` locale on 8.1, 8.3 and 8.5: only 8.1 still
+leaves `'i'` unfolded. The multi-byte behaviour above is what remains, and it is
+version-independent.
 
 This file bans the five calls. It is included by `strict.neon`, so a repository
 reaching that tier gets it automatically, and it can also be included on its own by

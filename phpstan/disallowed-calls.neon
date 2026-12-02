@@ -14,11 +14,11 @@
 # the names and places this hits.
 #
 # NOT a locale problem. PHP 8.2 made these functions locale-independent (ASCII
-# only), so the historical Turkish dotted-I bug — strtoupper('i') not yielding
-# 'I' under tr_TR — cannot occur on this package's 8.3-8.5 floor. Verified by
-# running the same fold under an active tr_TR.UTF-8 locale on 8.1, 8.3 and 8.5:
-# 8.1 leaves 'i' unfolded, 8.3 and 8.5 both return 'I'. Do not reintroduce the
-# locale rationale.
+# only), so the historical Turkish dotted-I bug (strtoupper('i') not yielding
+# 'I' under tr_TR) cannot occur on any PHP version this package supports (8.3
+# and later). Verified by running the same fold under an active tr_TR.UTF-8
+# locale on 8.1, 8.3 and 8.5: 8.1 leaves 'i' unfolded, 8.3 and 8.5 both return
+# 'I'. Do not reintroduce the locale rationale.
 #
 # The replacement depends on the intent:
 #   - matching a tag/enum/keyword  -> compare case-insensitively, or map explicitly
