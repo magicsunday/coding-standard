@@ -40,7 +40,7 @@
         "ci:test:js": "node --test tests/*.test.mjs"
     },
     "devDependencies": {
-        "@biomejs/biome": "2.6.6",
+        "@biomejs/biome": "2.6.9",
         "jscpd": "5.4.3",
         "typescript": "7.0.2"
     },
