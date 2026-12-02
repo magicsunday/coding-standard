@@ -16,6 +16,20 @@
                 "jscpd"
             ],
             "groupName": "npm"
+        },
+        {
+            "description": "The regex managers report as their own manager, so the automerge rule of the preset for npm does not reach them, and a grouped pull request that carries such an update would stay open. Patch and minor updates of the same pins merge by themselves here as well. The datasource keeps tag pins out of it, and major updates stay with a person.",
+            "matchManagers": [
+                "custom.regex"
+            ],
+            "matchDatasources": [
+                "npm"
+            ],
+            "matchUpdateTypes": [
+                "patch",
+                "minor"
+            ],
+            "automerge": true
         }
     ],
     "customManagers": [

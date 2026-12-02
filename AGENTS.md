@@ -556,7 +556,10 @@ scorecard, dependency-review, yamllint, commit-convention and label-sync.
 They update the Biome version in the `$schema` URL of `biome/base.json` and the tool
 versions in the README sentence about the root pins, and a package rule puts those
 updates into the same grouped pull request as the pin in `package.json`, because
-tests compare both places with that pin.
+tests compare both places with that pin. A second package rule lets the patch and
+minor updates of those regex managers merge by themselves, because the automerge rule
+of the preset names only the npm manager and a grouped pull request that carries a
+regex update would otherwise stay open. `tests/RenovateConfigTest.php` pins that rule.
 `tests/consumer/composer.json` is not meant to be bumped by a dependency bot. It
 is a `path`-repository fixture with `minimum-stability: dev` that installs this
 package from the working tree, so a bump would either fail to resolve or offer
