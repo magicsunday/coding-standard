@@ -42,20 +42,29 @@ use const JSON_THROW_ON_ERROR;
 #[CoversNothing]
 final class RenovateConfigTest extends TestCase
 {
+    /**
+     * Exactly one package rule lets patch and minor updates of the regex managers with
+     * the npm datasource merge by themselves.
+     */
     #[Test]
     public function regexManagedNpmPatchAndMinorUpdatesMergeAutomatically(): void
     {
         $rules = array_filter(
             $this->packageRules(),
-            static fn (array $rule): bool => ($rule['matchManagers'] ?? null) === ['custom.regex']
-                && ($rule['matchDatasources'] ?? null) === ['npm']
-                && ($rule['matchUpdateTypes'] ?? null) === ['patch', 'minor']
-                && ($rule['automerge'] ?? null) === true,
+            static fn (array $rule): bool => (($rule['matchManagers'] ?? null) === ['custom.regex'])
+                && (($rule['matchDatasources'] ?? null) === ['npm'])
+                && (($rule['matchUpdateTypes'] ?? null) === ['patch', 'minor'])
+                && (($rule['automerge'] ?? null) === true),
         );
 
-        self::assertCount(1, $rules);
+        self::assertCount(1, $rules, 'Exactly one automerge rule for regex-managed npm patch and minor updates is expected.');
     }
 
+    /**
+     * Every regex manager of the repository declares the npm datasource, because that rule
+     * merges only updates of this datasource and the updates of any other regex manager
+     * would stay without an automerge rule.
+     */
     #[Test]
     public function everyRegexManagerReportsAnNpmPackage(): void
     {
@@ -70,21 +79,27 @@ final class RenovateConfigTest extends TestCase
         }
     }
 
+    /**
+     * No rule that merges regex-managed updates leaves the datasource open, because such
+     * a rule would also merge the git tag pins that stay with a person.
+     */
     #[Test]
     public function noRuleMergesRegexUpdatesWithoutNamingTheDatasource(): void
     {
         $rules = array_filter(
             $this->packageRules(),
-            static fn (array $rule): bool => ($rule['automerge'] ?? null) === true
+            static fn (array $rule): bool => (($rule['automerge'] ?? null) === true)
                 && is_array($rule['matchManagers'] ?? null)
                 && in_array('custom.regex', $rule['matchManagers'], true)
-                && ($rule['matchDatasources'] ?? []) === [],
+                && (($rule['matchDatasources'] ?? []) === []),
         );
 
         self::assertSame([], array_values($rules));
     }
 
     /**
+     * Reads the Renovate configuration of this repository.
+     *
      * @return array<string, mixed>
      */
     private function config(): array
@@ -101,6 +116,8 @@ final class RenovateConfigTest extends TestCase
     }
 
     /**
+     * Returns the package rules that are objects, so a caller can index them safely.
+     *
      * @return list<array<string, mixed>>
      */
     private function packageRules(): array
