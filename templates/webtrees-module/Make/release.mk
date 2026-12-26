@@ -283,11 +283,12 @@ dist-dependencies:
 		&& composer install --no-dev --no-progress --no-interaction
 
 ## Write the list of the bundled packages of the magicsunday account, each with its version and commit, into the
-## archive. Run by dist, it reads the composer metadata of the build and package-lock.json. The packages that the chart
-## library brings along follow from the build commit, because package-lock.json is tracked.
+## archive. Run by dist, it reads the composer metadata of the build and the package-lock.json of the build commit.
+## The packages that the chart library brings along follow from that commit, because package-lock.json is tracked.
 dist-versions:
 	@jq -n --indent 4 --arg base '$(MODULE_BASE_PKG)' --arg chart '$(CHART_LIB_PKG)' \
-		--slurpfile composer $(DIST_BUILD)/$(VENDOR_DIR)/composer/installed.json --slurpfile npm package-lock.json \
+		--slurpfile composer $(DIST_BUILD)/$(VENDOR_DIR)/composer/installed.json \
+		--slurpfile npm <(git show "$$(cat $(MODULE_NAME).commit):package-lock.json") \
 		'[($$composer[0].packages[] | select(.name == $$base) | {name, version, reference: .dist.reference}), ($$npm[0].packages["node_modules/" + $$chart] | {name: $$chart, version, reference: (.resolved // "" | split("#")[1])})]' \
 		> $(MODULE_NAME)/$(VERSIONS_FILE)
 	@$(call check_versions,$(MODULE_NAME)/$(VERSIONS_FILE))

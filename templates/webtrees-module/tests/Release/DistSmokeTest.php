@@ -427,6 +427,26 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
+     * The list names the chart library of the build commit, since the bundle in the archive comes from that commit. A
+     * lock file that was changed afterwards does not count.
+     */
+    #[Test]
+    public function listsTheChartLibraryOfTheBuildCommit(): void
+    {
+        [$status, $output] = $this->dist('', [], changedLock: true);
+
+        self::assertSame(0, $status, $output);
+
+        [$status, $list] = $this->processRunner->execute(
+            ['unzip', '-p', $this->workDir . '/module/' . $this->moduleName . '.zip', self::VERSIONS],
+            $this->workDir
+        );
+
+        self::assertSame(0, $status, $list);
+        self::assertJsonStringEqualsJsonString(self::versionList(), $list);
+    }
+
+    /**
      * The dist target stops before it installs anything when a locked package has a security advisory that the module
      * does not ignore.
      */
@@ -988,6 +1008,7 @@ final class DistSmokeTest extends TestCase
      * @param string|null  $missing     The path to take away from the checkout before the build.
      * @param string|null  $edited      The file of the tested module base that differs from the locked one.
      * @param bool         $hasAdvisory Whether the audit of the stubbed composer reports an advisory.
+     * @param bool         $changedLock Whether package-lock.json names another chart library than the build commit.
      *
      * @return array{int, string} The exit status and the output of the dist target.
      */
@@ -999,6 +1020,7 @@ final class DistSmokeTest extends TestCase
         ?string $missing = null,
         ?string $edited = null,
         bool $hasAdvisory = false,
+        bool $changedLock = false,
     ): array {
         $fixture = $this->workDir . '/base-fixture';
         $stubs   = $this->workDir . '/stubs';
@@ -1094,7 +1116,7 @@ final class DistSmokeTest extends TestCase
         foreach (
             [
                 ['git', 'init', '-q'],
-                ['git', 'add', 'Makefile', 'Make'],
+                ['git', 'add', 'Makefile', 'Make', 'package-lock.json'],
                 [
                     'git',
                     '-c',
@@ -1113,6 +1135,10 @@ final class DistSmokeTest extends TestCase
             [$status, $output] = $this->processRunner->execute($command, $module, $environment);
 
             self::assertSame(0, $status, $output);
+        }
+
+        if ($changedLock) {
+            $this->writeFile($module . '/package-lock.json', "{\"packages\": {}}\n");
         }
 
         return $this->processRunner->execute(['make', 'dist', 'SHARED_VIEWS=' . $sharedViews], $module, $environment);
