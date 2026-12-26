@@ -198,8 +198,8 @@ build-js-fresh:
 ## since manual ZIP installs drop the module straight into modules_v4/ where
 ## webtrees never reads composer.json.
 ##
-## The symlink guard is there because the tests of a linked checkout ran against the
-## sibling clone, and the archive would bundle the locked release instead.
+## The symlink guard names 'make unlink-base' as the way out. The comparison with the
+## tested module base further down would ask for 'composer install' instead.
 dist:
 	@rm -rf $(MODULE_NAME)/ $(MODULE_NAME).zip $(MODULE_NAME).zip.tmp $(MODULE_NAME).commit
 	# The commit is resolved once, so the archive and its stamp name the same commit even when the checkout
