@@ -267,7 +267,8 @@ dist-stamp:
 	@rm -f $(MODULE_NAME).commit
 
 ## Install the runtime dependencies of composer.lock into a directory of their own, so the vendor directory of the
-## checkout keeps its development tools. Run by dist.
+## checkout keeps its development tools. Run by dist. An install from a lock file does not look at the security
+## advisories, so the audit in front of it stops the build.
 dist-dependencies:
 	@if [ ! -f composer.lock ] || [ ! -d $(MODULE_BASE_PATH)/src ]; then \
 		echo "Error: composer.lock or $(MODULE_BASE_PATH) is missing. Run 'composer install' and the tests before 'make dist'."; \
@@ -277,7 +278,9 @@ dist-dependencies:
 	@rm -rf .build/dist
 	@mkdir -p $(DIST_BUILD)
 	@cp composer.json composer.lock $(DIST_BUILD)/
-	@cd $(DIST_BUILD) && composer install --no-dev --no-progress --no-interaction
+	@cd $(DIST_BUILD) \
+		&& composer audit --locked --no-dev --abandoned=ignore --no-interaction \
+		&& composer install --no-dev --no-progress --no-interaction
 
 ## Write the list of the bundled packages of the magicsunday account, each with its version and commit, into the
 ## archive. Run by dist, it reads the composer metadata of the build and package-lock.json. The packages that the chart

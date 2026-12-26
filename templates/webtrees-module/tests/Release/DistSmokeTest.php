@@ -427,6 +427,21 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
+     * The dist target stops before it installs anything when a locked package has a security advisory that the module
+     * does not ignore.
+     */
+    #[Test]
+    public function refusesToBundleAPackageWithAnAdvisory(): void
+    {
+        [$status, $output] = $this->dist('', [], hasAdvisory: true);
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('stubbed composer: audit --locked --no-dev', $output);
+        self::assertStringNotContainsString('stubbed composer: install', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
      * The dist target stops when the lock file names no release version of the module base, so no archive is built
      * from a branch.
      */
@@ -972,6 +987,7 @@ final class DistSmokeTest extends TestCase
      * @param string       $baseVersion The version of the module base that the stubbed composer installs.
      * @param string|null  $missing     The path to take away from the checkout before the build.
      * @param string|null  $edited      The file of the tested module base that differs from the locked one.
+     * @param bool         $hasAdvisory Whether the audit of the stubbed composer reports an advisory.
      *
      * @return array{int, string} The exit status and the output of the dist target.
      */
@@ -982,6 +998,7 @@ final class DistSmokeTest extends TestCase
         string $baseVersion = '3.4.0',
         ?string $missing = null,
         ?string $edited = null,
+        bool $hasAdvisory = false,
     ): array {
         $fixture = $this->workDir . '/base-fixture';
         $stubs   = $this->workDir . '/stubs';
@@ -1001,10 +1018,11 @@ final class DistSmokeTest extends TestCase
         $this->writeFile(
             $stubs . '/composer',
             sprintf(
-                "#!/bin/sh\nset -e\necho \"stubbed composer: $*\"\n"
+                "#!/bin/sh\nset -e\necho \"stubbed composer: $*\"\n[ \"$1\" != audit ] || exit %d\n"
                 . "mkdir -p .build/vendor/composer .build/vendor/magicsunday\n"
                 . "cp -R '%s' .build/" . rtrim(self::BASE, '/') . "\n"
                 . "printf '%%s' '%s' > .build/vendor/composer/installed.json\n",
+                $hasAdvisory ? 1 : 0,
                 $fixture,
                 json_encode(
                     [
