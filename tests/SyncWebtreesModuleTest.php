@@ -38,6 +38,7 @@ use function preg_match;
 use function sort;
 use function str_ends_with;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function substr;
 
@@ -141,9 +142,13 @@ final class SyncWebtreesModuleTest extends GateTestCase
 
             self::assertStringContainsString(' * This file is part of the package magicsunday/webtrees-statistics.', $contents, $relative);
             self::assertStringContainsString(' * @link    https://github.com/magicsunday/webtrees-statistics/', $contents, $relative);
-            self::assertStringContainsString("\nnamespace MagicSunday\\Webtrees\\Statistic\\Test\\Release;\n", $contents, $relative);
             self::assertStringNotContainsString('<name>', $contents, $relative);
             self::assertStringNotContainsString('ModuleName', $contents, $relative);
+
+            // The start script of the smoke test declares no class.
+            if (str_starts_with($relative, 'tests/')) {
+                self::assertStringContainsString("\nnamespace MagicSunday\\Webtrees\\Statistic\\Test\\Release;\n", $contents, $relative);
+            }
 
             // Undoing the three identity replacements gives the template back, so nothing else was touched.
             self::assertSame(
