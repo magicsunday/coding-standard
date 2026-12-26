@@ -112,6 +112,8 @@ final class DistSmokeTest extends TestCase
 
         $this->processRunner->execute(['cp', '-R', $root . '/Makefile', $root . '/Make', $this->workDir . '/module/'], $this->workDir);
 
+        $this->requireChartLibrary(true);
+
         // The part of webtrees that the start of a module needs.
         $this->writeFile(
             $this->workDir . '/module/' . self::BUILD_VENDOR . 'autoload.php',
@@ -358,6 +360,27 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
+     * A module without the chart library lists the module base alone, and a list that names the library is wrong there.
+     */
+    #[Test]
+    public function acceptsTheModuleBaseAloneWithoutAChartLibrary(): void
+    {
+        $this->requireChartLibrary(false);
+        $this->buildArchive([self::VERSIONS => self::moduleBaseList()]);
+
+        [$status, $output] = $this->smoke();
+
+        self::assertSame(0, $status, $output);
+
+        $this->buildArchive();
+
+        [$status, $output] = $this->smoke();
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('does not name a release version and a commit', $output);
+    }
+
+    /**
      * A release version passes the smoke test, with or without a pre-release suffix or a tag prefix.
      */
     #[Test]
@@ -416,14 +439,7 @@ final class DistSmokeTest extends TestCase
         [$status, $output] = $this->dist('', []);
 
         self::assertSame(0, $status, $output);
-
-        [$status, $list] = $this->processRunner->execute(
-            ['unzip', '-p', $this->workDir . '/module/' . $this->moduleName . '.zip', self::VERSIONS],
-            $this->workDir
-        );
-
-        self::assertSame(0, $status, $list);
-        self::assertJsonStringEqualsJsonString(self::versionList(), $list);
+        self::assertJsonStringEqualsJsonString(self::versionList(), $this->archivedVersions());
     }
 
     /**
@@ -436,14 +452,34 @@ final class DistSmokeTest extends TestCase
         [$status, $output] = $this->dist('', [], changedLock: true);
 
         self::assertSame(0, $status, $output);
+        self::assertJsonStringEqualsJsonString(self::versionList(), $this->archivedVersions());
+    }
 
-        [$status, $list] = $this->processRunner->execute(
-            ['unzip', '-p', $this->workDir . '/module/' . $this->moduleName . '.zip', self::VERSIONS],
-            $this->workDir
-        );
+    /**
+     * A module without the chart library builds an archive that lists the module base alone.
+     */
+    #[Test]
+    public function listsTheModuleBaseAloneWithoutAChartLibrary(): void
+    {
+        $this->requireChartLibrary(false);
 
-        self::assertSame(0, $status, $list);
-        self::assertJsonStringEqualsJsonString(self::versionList(), $list);
+        [$status, $output] = $this->dist('', [], lockedChart: false);
+
+        self::assertSame(0, $status, $output);
+        self::assertJsonStringEqualsJsonString(self::moduleBaseList(), $this->archivedVersions());
+    }
+
+    /**
+     * The dist target stops when package.json requires the chart library and package-lock.json does not lock it.
+     */
+    #[Test]
+    public function refusesToBuildWithoutTheLockedChartLibrary(): void
+    {
+        [$status, $output] = $this->dist('', [], lockedChart: false);
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('does not name a release version and a commit', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
     }
 
     /**
@@ -711,7 +747,7 @@ final class DistSmokeTest extends TestCase
             'no JSON'           => ["latest\n"],
             'empty file'        => [''],
             'no package'        => ['[]'],
-            'one package'       => ['[{"name": "magicsunday/webtrees-module-base", "version": "3.4.0", "reference": "' . str_repeat('b', 40) . '"}]'],
+            'one package'       => [self::moduleBaseList()],
             'no base commit'    => [self::versionList(baseReference: null)],
             'short base commit' => [self::versionList(baseReference: 'bbbbbbb')],
             'no chart commit'   => [self::versionList(chartReference: null)],
@@ -964,6 +1000,14 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
+     * Returns the list of a module that bundles the module base alone.
+     */
+    private static function moduleBaseList(): string
+    {
+        return '[{"name": "magicsunday/webtrees-module-base", "version": "3.4.0", "reference": "' . str_repeat('b', 40) . '"}]';
+    }
+
+    /**
      * Returns a list of the bundled packages. A value of null leaves the entry of the package without that field.
      */
     private static function versionList(
@@ -1008,7 +1052,8 @@ final class DistSmokeTest extends TestCase
      * @param string|null  $missing     The path to take away from the checkout before the build.
      * @param string|null  $edited      The file of the tested module base that differs from the locked one.
      * @param bool         $hasAdvisory Whether the audit of the stubbed composer reports an advisory.
-     * @param bool         $changedLock Whether package-lock.json names another chart library than the build commit.
+     * @param bool         $changedLock Whether package-lock.json loses its packages after the build commit.
+     * @param bool         $lockedChart Whether package-lock.json of the build commit holds the chart library.
      *
      * @return array{int, string} The exit status and the output of the dist target.
      */
@@ -1021,6 +1066,7 @@ final class DistSmokeTest extends TestCase
         ?string $edited = null,
         bool $hasAdvisory = false,
         bool $changedLock = false,
+        bool $lockedChart = true,
     ): array {
         $fixture = $this->workDir . '/base-fixture';
         $stubs   = $this->workDir . '/stubs';
@@ -1070,12 +1116,14 @@ final class DistSmokeTest extends TestCase
             $module . '/package-lock.json',
             json_encode(
                 [
-                    'packages' => [
-                        'node_modules/@magicsunday/webtrees-chart-lib' => [
-                            'version'  => '1.2.3',
-                            'resolved' => 'git+ssh://git@example.invalid/chart-lib.git#' . str_repeat('c', 40),
-                        ],
-                    ],
+                    'packages' => $lockedChart
+                        ? [
+                            'node_modules/@magicsunday/webtrees-chart-lib' => [
+                                'version'  => '1.2.3',
+                                'resolved' => 'git+ssh://git@example.invalid/chart-lib.git#' . str_repeat('c', 40),
+                            ],
+                        ]
+                        : ['' => ['name' => 'module']],
                 ],
                 JSON_THROW_ON_ERROR
             )
@@ -1142,6 +1190,34 @@ final class DistSmokeTest extends TestCase
         }
 
         return $this->processRunner->execute(['make', 'dist', 'SHARED_VIEWS=' . $sharedViews], $module, $environment);
+    }
+
+    /**
+     * Writes the package.json of the module.
+     *
+     * @param bool $isRequired Whether the module depends on the chart library.
+     */
+    private function requireChartLibrary(bool $isRequired): void
+    {
+        $this->writeFile(
+            $this->workDir . '/module/package.json',
+            $isRequired ? '{"dependencies": {"@magicsunday/webtrees-chart-lib": "1.2.3"}}' : '{"name": "module"}'
+        );
+    }
+
+    /**
+     * Returns the list of the bundled packages in the archive that the dist target built.
+     */
+    private function archivedVersions(): string
+    {
+        [$status, $list] = $this->processRunner->execute(
+            ['unzip', '-p', $this->workDir . '/module/' . $this->moduleName . '.zip', self::VERSIONS],
+            $this->workDir
+        );
+
+        self::assertSame(0, $status, $list);
+
+        return $list;
     }
 
     /**

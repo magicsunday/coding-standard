@@ -284,12 +284,13 @@ dist-dependencies:
 
 ## Write the list of the bundled packages of the magicsunday account, each with its version and commit, into the
 ## archive. Run by dist, it reads the composer metadata of the build and the package-lock.json of the build commit.
-## The packages that the chart library brings along follow from that commit, because package-lock.json is tracked.
+## The packages that the chart library brings along follow from that commit, because package-lock.json is tracked. A
+## module without the chart library lists the module base alone.
 dist-versions:
 	@jq -n --indent 4 --arg base '$(MODULE_BASE_PKG)' --arg chart '$(CHART_LIB_PKG)' \
 		--slurpfile composer $(DIST_BUILD)/$(VENDOR_DIR)/composer/installed.json \
 		--slurpfile npm <(git show "$$(cat $(MODULE_NAME).commit):package-lock.json") \
-		'[($$composer[0].packages[] | select(.name == $$base) | {name, version, reference: .dist.reference}), ($$npm[0].packages["node_modules/" + $$chart] | {name: $$chart, version, reference: (.resolved // "" | split("#")[1])})]' \
+		'[($$composer[0].packages[] | select(.name == $$base) | {name, version, reference: .dist.reference}), ($$npm[0].packages["node_modules/" + $$chart] // empty | {name: $$chart, version, reference: (.resolved // "" | split("#")[1])})]' \
 		> $(MODULE_NAME)/$(VERSIONS_FILE)
 	@$(call check_versions,$(MODULE_NAME)/$(VERSIONS_FILE))
 
@@ -380,11 +381,13 @@ dist-smoke:
 		|| { echo "Error: the extracted module does not start"; exit 1; }
 	@echo -e "${FGREEN} ✔${FRESET} dist-smoke passed: $(MODULE_NAME).zip extracts to a module that starts"
 
-# Stop unless the given file lists the bundled packages, each with a release version and a full commit hash. Usage:
+# Stop unless the given file lists the bundled packages, each with a release version and a full commit hash. These are
+# the module base and, when package.json requires it, the chart library. Usage:
 #   $(call check_versions,FILE)
 define check_versions
 jq -e --arg base '$(MODULE_BASE_PKG)' --arg chart '$(CHART_LIB_PKG)' --arg pattern '$(BUNDLED_VERSION_PATTERN)' \
-	'map(.name) == [$$base, $$chart] and all(.[]; (.version // "" | test($$pattern)) and (.reference // "" | test("^[0-9a-f]{40}$$")))' \
+	--slurpfile module package.json \
+	'map(.name) == [$$base] + ($$module[0].dependencies // {} | if has($$chart) then [$$chart] else [] end) and all(.[]; (.version // "" | test($$pattern)) and (.reference // "" | test("^[0-9a-f]{40}$$")))' \
 	$(1) >/dev/null 2>&1 \
 	|| { echo "Error: $(VERSIONS_FILE) does not name a release version and a commit for every bundled package"; exit 1; }
 endef
