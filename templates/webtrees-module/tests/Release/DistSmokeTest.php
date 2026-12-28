@@ -25,7 +25,6 @@ use function chmod;
 use function count;
 use function dirname;
 use function explode;
-use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function implode;
@@ -73,6 +72,16 @@ final class DistSmokeTest extends TestCase
     private const string BASE_SOURCES = self::BASE . 'src/';
 
     /**
+     * The list of the bundled packages inside the archive.
+     */
+    private const string VERSIONS = 'vendor/versions.json';
+
+    /**
+     * The directory that the dist target installs the runtime dependencies into, inside the scratch copy.
+     */
+    private const string BUILD_VENDOR = '.build/dist/.build/vendor/';
+
+    /**
      * Runs the commands of the scratch copy.
      */
     private ProcessRunner $processRunner;
@@ -102,6 +111,15 @@ final class DistSmokeTest extends TestCase
         $root = dirname(__DIR__, 2);
 
         $this->processRunner->execute(['cp', '-R', $root . '/Makefile', $root . '/Make', $this->workDir . '/module/'], $this->workDir);
+
+        $this->requireChartLibrary(true);
+
+        // The part of webtrees that the start of a module needs.
+        $this->writeFile(
+            $this->workDir . '/module/' . self::BUILD_VENDOR . 'autoload.php',
+            "<?php\n\nnamespace Fisharebest\\Webtrees\\Module { interface ModuleCustomInterface {} }\n\n"
+            . "namespace Fisharebest\\Webtrees { class Webtrees { public function bootstrap(): void { define('BOOTSTRAPPED', true); } } }\n"
+        );
     }
 
     protected function tearDown(): void
@@ -325,47 +343,51 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
-     * An archive without the version of the bundled module base fails the smoke test, because nothing in the archive
-     * would say which module base it carries.
+     * A list that does not name a release version and a commit for every bundled package fails the smoke test, because
+     * the archive would not say what it carries.
      */
     #[Test]
-    public function rejectsAnArchiveWithoutTheModuleBaseVersion(): void
+    #[DataProvider('incompleteVersionLists')]
+    public function rejectsAnArchiveWithAnIncompleteVersionList(string $list): void
     {
-        $this->buildArchive([], [self::BASE . 'VERSION']);
+        $this->buildArchive([self::VERSIONS => $list]);
 
         [$status, $output] = $this->smoke();
 
         self::assertNotSame(0, $status);
-        self::assertStringContainsString('Error: the zip carries no well-formed module base version', $output);
+        self::assertStringContainsString('does not name a release version and a commit', $output);
         self::assertStringNotContainsString('dist-smoke passed', $output);
     }
 
     /**
-     * An entry that is not a single release version fails the smoke test, whether it is a branch, a short version,
-     * free text, empty, padded or spread over two lines.
+     * A module without the chart library lists the module base alone, and a list that names the library is wrong there.
      */
     #[Test]
-    #[DataProvider('malformedModuleBaseVersions')]
-    public function rejectsAnArchiveWithAMalformedModuleBaseVersion(string $entry): void
+    public function acceptsTheModuleBaseAloneWithoutAChartLibrary(): void
     {
-        $this->buildArchive([self::BASE . 'VERSION' => $entry]);
+        $this->requireChartLibrary(false);
+        $this->buildArchive([self::VERSIONS => self::moduleBaseList()]);
+
+        [$status, $output] = $this->smoke();
+
+        self::assertSame(0, $status, $output);
+
+        $this->buildArchive();
 
         [$status, $output] = $this->smoke();
 
         self::assertNotSame(0, $status);
-        self::assertStringContainsString('Error: the zip carries no well-formed module base version', $output);
-        self::assertStringNotContainsString('dist-smoke passed', $output);
+        self::assertStringContainsString('does not name a release version and a commit', $output);
     }
 
     /**
-     * A release version of the module base passes the smoke test, with or without a pre-release suffix or a tag
-     * prefix.
+     * A release version passes the smoke test, with or without a pre-release suffix or a tag prefix.
      */
     #[Test]
-    #[DataProvider('wellFormedModuleBaseVersions')]
-    public function acceptsAnArchiveWithAWellFormedModuleBaseVersion(string $entry): void
+    #[DataProvider('releaseVersions')]
+    public function acceptsAnArchiveWithAReleaseVersion(string $version): void
     {
-        $this->buildArchive([self::BASE . 'VERSION' => $entry]);
+        $this->buildArchive([self::VERSIONS => self::versionList(baseVersion: $version)]);
 
         [$status, $output] = $this->smoke();
 
@@ -374,64 +396,184 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
-     * The version target writes the version that composer resolved for the module base into the bundled copy, and
-     * leaves the versions of the other packages alone.
+     * A module that webtrees cannot load fails the smoke test, although every file of the archive is in place.
      */
     #[Test]
-    public function recordsTheVersionThatComposerResolvedForTheModuleBase(): void
+    #[DataProvider('modulesThatDoNotStart')]
+    public function rejectsAnArchiveWithAModuleThatDoesNotStart(string $body): void
     {
-        $this->prepareResolvedPackages([
-            ['name' => 'psr/log', 'version' => '9.9.9'],
-            ['name' => 'magicsunday/webtrees-module-base', 'version' => '3.4.0'],
-        ]);
+        $this->buildArchive(['module.php' => self::moduleFile($body)]);
 
-        [$status, $output] = $this->processRunner->execute(['make', 'dist-base-version'], $this->workDir . '/module');
-
-        self::assertSame(0, $status, $output);
-        self::assertSame("3.4.0\n", file_get_contents($this->baseVersionFile()));
-    }
-
-    /**
-     * The version target stops when composer resolved no release version of the module base, so a build from a
-     * branch or without the package cannot produce an archive without a version.
-     *
-     * @param list<array{name: string, version: string}> $packages The packages as composer lists them.
-     */
-    #[Test]
-    #[DataProvider('unusableResolvedPackages')]
-    public function refusesToRecordWhenComposerResolvedNoReleaseOfTheModuleBase(array $packages): void
-    {
-        $this->prepareResolvedPackages($packages);
-
-        [$status, $output] = $this->processRunner->execute(['make', 'dist-base-version'], $this->workDir . '/module');
+        [$status, $output] = $this->smoke();
 
         self::assertNotSame(0, $status);
-        self::assertStringContainsString('Error: no well-formed version of the module base', $output);
-        self::assertFileDoesNotExist($this->baseVersionFile());
+        self::assertStringContainsString('Error: the extracted module does not start', $output);
+        self::assertStringNotContainsString('dist-smoke passed', $output);
     }
 
     /**
-     * The dist target records the version after it bundled the module base and before it packs the archive, and it
-     * builds without the flag that switches the advisory blocking of composer off.
+     * Without the dependencies that the dist target installs there is no webtrees to start the module with, so the
+     * smoke test stops instead of passing without the start.
      */
     #[Test]
-    public function recordsTheModuleBaseVersionBeforePackingAndKeepsSecurityBlockingOn(): void
+    public function stopsWithoutTheDependenciesOfTheBuild(): void
     {
-        [$status, $output] = $this->processRunner->execute(['make', '-n', 'dist'], $this->workDir . '/module');
+        $this->buildArchive();
+
+        unlink($this->workDir . '/module/' . self::BUILD_VENDOR . 'autoload.php');
+
+        [$status, $output] = $this->smoke();
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString("autoload.php not found, run 'make dist' first", $output);
+        self::assertStringNotContainsString('dist-smoke passed', $output);
+    }
+
+    /**
+     * The archive lists the module base and the chart library with the version and the commit of the build, and none of
+     * the other packages.
+     */
+    #[Test]
+    public function listsTheBundledPackagesInTheArchive(): void
+    {
+        [$status, $output] = $this->dist('', []);
 
         self::assertSame(0, $status, $output);
+        self::assertJsonStringEqualsJsonString(self::versionList(), $this->archivedVersions());
+    }
 
-        $bundled  = strpos($output, 'cp -L .build/' . self::BASE . 'LICENSE');
-        $recorded = strpos($output, '> ' . $this->moduleName . '/' . self::BASE . 'VERSION');
-        $packed   = strpos($output, 'zip --quiet --recurse-paths');
+    /**
+     * The list names the chart library of the build commit, since the bundle in the archive comes from that commit. A
+     * lock file that was changed afterwards does not count.
+     */
+    #[Test]
+    public function listsTheChartLibraryOfTheBuildCommit(): void
+    {
+        [$status, $output] = $this->dist('', [], changedLock: true);
 
-        self::assertNotFalse($bundled, $output);
-        self::assertNotFalse($recorded, $output);
-        self::assertNotFalse($packed, $output);
-        self::assertLessThan($recorded, $bundled);
-        self::assertLessThan($packed, $recorded);
-        self::assertStringContainsString('composer update --no-dev', $output);
-        self::assertStringNotContainsString('--no-security-blocking', $output);
+        self::assertSame(0, $status, $output);
+        self::assertJsonStringEqualsJsonString(self::versionList(), $this->archivedVersions());
+    }
+
+    /**
+     * A module without the chart library builds an archive that lists the module base alone.
+     */
+    #[Test]
+    public function listsTheModuleBaseAloneWithoutAChartLibrary(): void
+    {
+        $this->requireChartLibrary(false);
+
+        [$status, $output] = $this->dist('', [], lockedChart: false);
+
+        self::assertSame(0, $status, $output);
+        self::assertJsonStringEqualsJsonString(self::moduleBaseList(), $this->archivedVersions());
+    }
+
+    /**
+     * The dist target stops when package.json requires the chart library and package-lock.json does not lock it.
+     */
+    #[Test]
+    public function refusesToBuildWithoutTheLockedChartLibrary(): void
+    {
+        [$status, $output] = $this->dist('', [], lockedChart: false);
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('does not name a release version and a commit', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
+     * The dist target stops before it installs anything when a locked package has a security advisory that the module
+     * does not ignore.
+     */
+    #[Test]
+    public function refusesToBundleAPackageWithAnAdvisory(): void
+    {
+        [$status, $output] = $this->dist('', [], hasAdvisory: true);
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('stubbed composer: audit --locked --no-dev', $output);
+        self::assertStringNotContainsString('stubbed composer: install', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
+     * The dist target stops when the lock file names no release version of the module base, so no archive is built
+     * from a branch.
+     */
+    #[Test]
+    public function refusesToBundleABranchOfTheModuleBase(): void
+    {
+        [$status, $output] = $this->dist('', [], baseVersion: 'dev-main');
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('does not name a release version and a commit', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
+     * The dist target installs what the lock file names and leaves the vendor directory of the checkout alone, which
+     * holds the development tools.
+     */
+    #[Test]
+    public function installsTheLockedVersionsBesideTheVendorDirectory(): void
+    {
+        [$status, $output] = $this->dist('', []);
+
+        self::assertSame(0, $status, $output);
+        self::assertStringContainsString('stubbed composer: install --no-dev', $output);
+        self::assertFileExists($this->workDir . '/module/.build/vendor/tool.php');
+        self::assertFileExists($this->workDir . '/module/.build/dist/composer.lock');
+
+        // Left over from an earlier build, see setUp().
+        self::assertFileDoesNotExist($this->workDir . '/module/' . self::BUILD_VENDOR . 'autoload.php');
+    }
+
+    /**
+     * The dist target stops when the module base of the lock file is not the one in the vendor directory, because the
+     * tests ran against the latter.
+     */
+    #[Test]
+    public function refusesToBundleAnotherModuleBaseThanTheTestedOne(): void
+    {
+        [$status, $output] = $this->dist('', [], edited: 'src/Contract/Entry.php');
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('is not the module base that composer.lock names', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
+     * A shared view that differs from the tested one stops the dist target as well.
+     */
+    #[Test]
+    #[DataProvider('sharedViews')]
+    public function refusesToBundleAnotherSharedViewThanTheTestedOne(string $view): void
+    {
+        $this->skipWithoutSharedViews($view);
+
+        [$status, $output] = $this->dist($view, [$view], edited: 'resources/views/' . $view . '.phtml');
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString('is not the module base that composer.lock names', $output);
+        self::assertFileDoesNotExist($this->workDir . '/module/' . $this->moduleName . '.zip');
+    }
+
+    /**
+     * The dist target stops without a lock file and without installed dependencies, since nothing says then which
+     * versions were tested.
+     *
+     * @param string $path The path that is missing, inside the checkout.
+     */
+    #[Test]
+    #[DataProvider('piecesOfATestedCheckout')]
+    public function refusesToBuildFromAnUntestedCheckout(string $path): void
+    {
+        [$status, $output] = $this->dist('', [], missing: $path);
+
+        self::assertNotSame(0, $status);
+        self::assertStringContainsString("Run 'composer install' and the tests before 'make dist'", $output);
+        self::assertStringNotContainsString('stubbed composer', $output);
     }
 
     /**
@@ -599,49 +741,72 @@ final class DistSmokeTest extends TestCase
     /**
      * @return array<string, array{string}>
      */
-    public static function malformedModuleBaseVersions(): array
+    public static function incompleteVersionLists(): array
+    {
+        $lists = [
+            'no JSON'           => ["latest\n"],
+            'empty file'        => [''],
+            'no package'        => ['[]'],
+            'one package'       => [self::moduleBaseList()],
+            'no base commit'    => [self::versionList(baseReference: null)],
+            'short base commit' => [self::versionList(baseReference: 'bbbbbbb')],
+            'no chart commit'   => [self::versionList(chartReference: null)],
+            'no chart version'  => [self::versionList(chartVersion: null)],
+        ];
+
+        foreach (
+            [
+                'branch'          => 'dev-main',
+                'prefixed branch' => 'dev-fix-1.2.3',
+                'short'           => '3.4',
+                'empty'           => '',
+                'padded'          => '3.4.0 ',
+                'zero major'      => '03.4.0',
+                'zero minor'      => '3.04.0',
+                'zero patch'      => '3.4.00',
+                'empty part'      => '3.4.0-..',
+                'empty mid part'  => '3.4.0-rc..1',
+                'bare suffix'     => '3.4.0-',
+            ] as $name => $version
+        ) {
+            $lists[$name] = [self::versionList(baseVersion: $version)];
+        }
+
+        return $lists;
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function releaseVersions(): array
     {
         return [
-            'branch'          => ["dev-main\n"],
-            'prefixed branch' => ["dev-fix-1.2.3\n"],
-            'short'           => ["3.4\n"],
-            'text'            => ["latest\n"],
-            'empty'           => [''],
-            'padded'          => ["3.4.0 \n"],
-            'two lines'       => ["3.4.0\n3.4.1\n"],
-            'extra line'      => ["3.4.0\nnote\n"],
-            'zero major'      => ["03.4.0\n"],
-            'zero minor'      => ["3.04.0\n"],
-            'zero patch'      => ["3.4.00\n"],
-            'empty part'      => ["3.4.0-..\n"],
-            'empty mid part'  => ["3.4.0-rc..1\n"],
-            'bare suffix'     => ["3.4.0-\n"],
+            'release'     => ['3.4.0'],
+            'pre-release' => ['3.4.0-rc.1'],
+            'tag prefix'  => ['v3.4.0'],
         ];
     }
 
     /**
      * @return array<string, array{string}>
      */
-    public static function wellFormedModuleBaseVersions(): array
+    public static function modulesThatDoNotStart(): array
     {
         return [
-            'release'     => ["3.4.0\n"],
-            'pre-release' => ["3.4.0-rc.1\n"],
-            'tag prefix'  => ["v3.4.0\n"],
-            'no newline'  => ['3.4.0'],
+            'missing class' => ['return new \\MagicSunday\\Missing();'],
+            'no module'     => ['return new \\stdClass();'],
+            'nothing'       => [''],
         ];
     }
 
     /**
-     * @return array<string, array{list<array{name: string, version: string}>}>
+     * @return array<string, array{string}>
      */
-    public static function unusableResolvedPackages(): array
+    public static function piecesOfATestedCheckout(): array
     {
         return [
-            'branch'          => [[['name' => 'magicsunday/webtrees-module-base', 'version' => 'dev-main']]],
-            'prefixed branch' => [[['name' => 'magicsunday/webtrees-module-base', 'version' => 'dev-fix-1.2.3']]],
-            'absent'          => [[['name' => 'psr/log', 'version' => '3.0.0']]],
-            'no list'         => [[]],
+            'lock file'   => ['composer.lock'],
+            'module base' => ['.build/vendor/magicsunday/webtrees-module-base'],
         ];
     }
 
@@ -653,6 +818,7 @@ final class DistSmokeTest extends TestCase
         return [
             'module entry point' => ['module.php'],
             'license'            => ['LICENSE'],
+            'version list'       => [self::VERSIONS],
         ];
     }
 
@@ -763,18 +929,17 @@ final class DistSmokeTest extends TestCase
         bool $stamp = true,
         ?string $stampText = null,
     ): void {
-        $scopedNamespace = 'MagicSunday\\\\' . ModuleParameters::scopeNamespace() . '\\\\Webtrees\\\\ModuleBase';
-        $base            = self::BASE;
+        $base = self::BASE;
 
         $files = [
-            'module.php'                                                   => "<?php\n\n// " . $scopedNamespace . "\n",
+            'module.php'                                                   => self::moduleFile('BOOTSTRAPPED; return new class implements \Fisharebest\Webtrees\Module\ModuleCustomInterface {};'),
             'LICENSE'                                                      => "license\n",
             'resources/js/' . ModuleParameters::scriptName() . '-1.min.js' => "bundle\n",
             $base . 'src/Contract/Entry.php'                               => "<?php\n",
             $base . 'src/Model/Entry.php'                                  => "<?php\n",
             $base . 'src/Module/Entry.php'                                 => "<?php\n",
             $base . 'src/Processor/Entry.php'                              => "<?php\n",
-            $base . 'VERSION'                                              => "3.4.0\n",
+            self::VERSIONS                                                 => self::versionList(),
         ];
 
         if (ModuleParameters::sharedViews() !== []) {
@@ -825,29 +990,55 @@ final class DistSmokeTest extends TestCase
     }
 
     /**
-     * Gives the scratch copy the composer metadata of a build and the bundled module base that the version target
-     * writes into.
+     * Returns the text of a module.php that names the scoped namespace of the bundled module base.
      *
-     * @param list<array{name: string, version: string}> $packages The packages as composer lists them.
+     * @param string $body The statement after the comment with the namespace.
      */
-    private function prepareResolvedPackages(array $packages): void
+    private static function moduleFile(string $body): string
     {
-        mkdir($this->workDir . '/module/.build/vendor/composer', 0o777, true);
-        mkdir(dirname($this->baseVersionFile()), 0o777, true);
-
-        file_put_contents(
-            $this->workDir . '/module/.build/vendor/composer/installed.json',
-            json_encode(['packages' => $packages], JSON_THROW_ON_ERROR)
-        );
+        return "<?php\n\n// MagicSunday\\\\" . ModuleParameters::scopeNamespace() . "\\\\Webtrees\\\\ModuleBase\n\n" . $body . "\n";
     }
 
     /**
-     * Returns the path of the version file that the version target writes into the bundled module base of the
-     * scratch copy.
+     * Returns the list of a module that bundles the module base alone.
      */
-    private function baseVersionFile(): string
+    private static function moduleBaseList(): string
     {
-        return $this->workDir . '/module/' . $this->moduleName . '/' . self::BASE . 'VERSION';
+        return '[{"name": "magicsunday/webtrees-module-base", "version": "3.4.0", "reference": "' . str_repeat('b', 40) . '"}]';
+    }
+
+    /**
+     * Returns a list of the bundled packages. A value of null leaves the entry of the package without that field.
+     */
+    private static function versionList(
+        string $baseVersion = '3.4.0',
+        ?string $baseReference = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        ?string $chartVersion = '1.2.3',
+        ?string $chartReference = 'cccccccccccccccccccccccccccccccccccccccc',
+    ): string {
+        $isSet = static fn (?string $value): bool => $value !== null;
+
+        return json_encode(
+            [
+                array_filter(
+                    [
+                        'name'      => 'magicsunday/webtrees-module-base',
+                        'version'   => $baseVersion,
+                        'reference' => $baseReference,
+                    ],
+                    $isSet
+                ),
+                array_filter(
+                    [
+                        'name'      => '@magicsunday/webtrees-chart-lib',
+                        'version'   => $chartVersion,
+                        'reference' => $chartReference,
+                    ],
+                    $isSet
+                ),
+            ],
+            JSON_THROW_ON_ERROR
+        );
     }
 
     /**
@@ -857,11 +1048,26 @@ final class DistSmokeTest extends TestCase
      * @param string       $sharedViews The value of SHARED_VIEWS for this build.
      * @param list<string> $baseViews   The views that the module base ships, by name without extension.
      * @param list<string> $unreadable  The views that the stubbed composer makes unreadable after it installed them.
+     * @param string       $baseVersion The version of the module base that the stubbed composer installs.
+     * @param string|null  $missing     The path to take away from the checkout before the build.
+     * @param string|null  $edited      The file of the tested module base that differs from the locked one.
+     * @param bool         $hasAdvisory Whether the audit of the stubbed composer reports an advisory.
+     * @param bool         $changedLock Whether package-lock.json loses its packages after the build commit.
+     * @param bool         $lockedChart Whether package-lock.json of the build commit holds the chart library.
      *
      * @return array{int, string} The exit status and the output of the dist target.
      */
-    private function dist(string $sharedViews, array $baseViews, array $unreadable = []): array
-    {
+    private function dist(
+        string $sharedViews,
+        array $baseViews,
+        array $unreadable = [],
+        string $baseVersion = '3.4.0',
+        ?string $missing = null,
+        ?string $edited = null,
+        bool $hasAdvisory = false,
+        bool $changedLock = false,
+        bool $lockedChart = true,
+    ): array {
         $fixture = $this->workDir . '/base-fixture';
         $stubs   = $this->workDir . '/stubs';
         $module  = $this->workDir . '/module';
@@ -880,13 +1086,65 @@ final class DistSmokeTest extends TestCase
         $this->writeFile(
             $stubs . '/composer',
             sprintf(
-                "#!/bin/sh\nset -e\nmkdir -p .build/vendor/composer .build/vendor/magicsunday\n"
+                "#!/bin/sh\nset -e\necho \"stubbed composer: $*\"\n[ \"$1\" != audit ] || exit %d\n"
+                . "mkdir -p .build/vendor/composer .build/vendor/magicsunday\n"
                 . "cp -R '%s' .build/" . rtrim(self::BASE, '/') . "\n"
-                . "printf '%%s' '{\"packages\":[{\"name\":\"magicsunday/webtrees-module-base\",\"version\":\"3.4.0\"}]}'"
-                . " > .build/vendor/composer/installed.json\n",
-                $fixture
+                . "printf '%%s' '%s' > .build/vendor/composer/installed.json\n",
+                $hasAdvisory ? 1 : 0,
+                $fixture,
+                json_encode(
+                    [
+                        'packages' => [
+                            ['name' => 'psr/log', 'version' => '9.9.9'],
+                            [
+                                'name'    => 'magicsunday/webtrees-module-base',
+                                'version' => $baseVersion,
+                                'dist'    => ['reference' => str_repeat('b', 40)],
+                            ],
+                        ],
+                    ],
+                    JSON_THROW_ON_ERROR
+                )
             )
         );
+
+        // The checkout after the tests, with the lock files and the installed development tools.
+        $this->writeFile($module . '/composer.json', "{}\n");
+        $this->writeFile($module . '/composer.lock', "{}\n");
+        $this->writeFile($module . '/.build/vendor/tool.php', "<?php\n");
+        $this->writeFile(
+            $module . '/package-lock.json',
+            json_encode(
+                [
+                    'packages' => $lockedChart
+                        ? [
+                            'node_modules/@magicsunday/webtrees-chart-lib' => [
+                                'version'  => '1.2.3',
+                                'resolved' => 'git+ssh://git@example.invalid/chart-lib.git#' . str_repeat('c', 40),
+                            ],
+                        ]
+                        : ['' => ['name' => 'module']],
+                ],
+                JSON_THROW_ON_ERROR
+            )
+        );
+
+        $tested = $module . '/.build/vendor/magicsunday/webtrees-module-base';
+
+        [$status, $output] = $this->processRunner->execute(
+            ['sh', '-c', 'mkdir -p "$0" && cp -R "$1/." "$0/"', $tested, $fixture],
+            $module
+        );
+
+        self::assertSame(0, $status, $output);
+
+        if ($edited !== null) {
+            $this->writeFile($tested . '/' . $edited, "edited\n");
+        }
+
+        if ($missing !== null) {
+            $this->processRunner->execute(['rm', '-r', $module . '/' . $missing], $module);
+        }
 
         foreach ($unreadable as $view) {
             file_put_contents(
@@ -906,7 +1164,7 @@ final class DistSmokeTest extends TestCase
         foreach (
             [
                 ['git', 'init', '-q'],
-                ['git', 'add', 'Makefile', 'Make'],
+                ['git', 'add', 'Makefile', 'Make', 'package-lock.json'],
                 [
                     'git',
                     '-c',
@@ -927,7 +1185,39 @@ final class DistSmokeTest extends TestCase
             self::assertSame(0, $status, $output);
         }
 
+        if ($changedLock) {
+            $this->writeFile($module . '/package-lock.json', "{\"packages\": {}}\n");
+        }
+
         return $this->processRunner->execute(['make', 'dist', 'SHARED_VIEWS=' . $sharedViews], $module, $environment);
+    }
+
+    /**
+     * Writes the package.json of the module.
+     *
+     * @param bool $isRequired Whether the module depends on the chart library.
+     */
+    private function requireChartLibrary(bool $isRequired): void
+    {
+        $this->writeFile(
+            $this->workDir . '/module/package.json',
+            $isRequired ? '{"dependencies": {"@magicsunday/webtrees-chart-lib": "1.2.3"}}' : '{"name": "module"}'
+        );
+    }
+
+    /**
+     * Returns the list of the bundled packages in the archive that the dist target built.
+     */
+    private function archivedVersions(): string
+    {
+        [$status, $list] = $this->processRunner->execute(
+            ['unzip', '-p', $this->workDir . '/module/' . $this->moduleName . '.zip', self::VERSIONS],
+            $this->workDir
+        );
+
+        self::assertSame(0, $status, $list);
+
+        return $list;
     }
 
     /**

@@ -36,11 +36,20 @@ JS_NAME          := $(patsubst webtrees-%,%,$(MODULE_NAME))
 VENDOR_DIR       := .build/vendor
 MODULE_BASE_PKG  := magicsunday/webtrees-module-base
 MODULE_BASE_PATH := $(VENDOR_DIR)/$(MODULE_BASE_PKG)
+CHART_LIB_PKG    := @magicsunday/webtrees-chart-lib
 
-# The version of the module base that dist records and dist-smoke checks. A numeric component is 0 or starts with a
+# The directory that dist installs the runtime dependencies into. It holds a copy of composer.json and composer.lock and
+# no source of the module, so the start in dist-smoke finds the classes of the module in the archive only.
+DIST_BUILD       := .build/dist
+DIST_BASE_PATH   := $(DIST_BUILD)/$(MODULE_BASE_PATH)
+
+# The list of the bundled packages in the archive.
+VERSIONS_FILE    := vendor/versions.json
+
+# The version of a bundled package that dist records and dist-smoke checks. A numeric component is 0 or starts with a
 # non-zero digit and every pre-release identifier is non-empty. The deferred assignment keeps the double dollar, which
 # make turns into the end anchor of the regular expression.
-MODULE_BASE_VERSION_PATTERN = ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$$
+BUNDLED_VERSION_PATTERN = ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$$
 
 # The release version that release-check, release-publish and release-bump accept, a semantic version without
 # leading zeros. The deferred assignment keeps the double dollar, which make turns into the end anchor of the regular
@@ -68,15 +77,14 @@ REQUIRED_TOOLS := git node npm composer jq zip unzip gh sed php
 # release-bump, so the release commit and the development bump cannot differ.
 
 .PHONY: release release-check release-prepare release-publish release-bump \
-        release-recover dist dist-stamp dist-smoke dist-base-version clean-js release-clean build-js-fresh \
+        release-recover dist dist-dependencies dist-stamp dist-smoke dist-versions clean-js release-clean build-js-fresh \
         release-bootstrap release-dry-run
 
 # release pipeline operates on shared repo state — must run sequentially.
 .NOTPARALLEL:
 
-## Provision the dev toolchain a release needs but that a fresh checkout or a
-## prior 'make dist' (composer update --no-dev wipes .build/vendor's dev tools)
-## may have left missing — so 'make release' / 'make release-dry-run' run end to
+## Provision the dev toolchain a release needs but that a fresh checkout does not
+## have — so 'make release' / 'make release-dry-run' run end to
 ## end without a manual 'composer install' / 'npm ci' first. Idempotent: each
 ## step is guarded and skips when already present, so it is cheap on a warm tree.
 ##   1. .build/vendor dev tools (phpstan/php-cs-fixer/phpunit) for 'composer ci:test'
@@ -190,8 +198,8 @@ build-js-fresh:
 ## since manual ZIP installs drop the module straight into modules_v4/ where
 ## webtrees never reads composer.json.
 ##
-## The symlink guard runs before composer install — composer install would
-## clobber an active 'make link-base' symlink and produce a stale ZIP.
+## The symlink guard names 'make unlink-base' as the way out. The comparison with the
+## tested module base further down would ask for 'composer install' instead.
 dist:
 	@rm -rf $(MODULE_NAME)/ $(MODULE_NAME).zip $(MODULE_NAME).zip.tmp $(MODULE_NAME).commit
 	# The commit is resolved once, so the archive and its stamp name the same commit even when the checkout
@@ -202,30 +210,28 @@ dist:
 		echo "Run 'make unlink-base' before 'make dist'."; \
 		exit 1; \
 	fi
-	@rm -rf $(VENDOR_DIR)
-	@echo "  Installing composer runtime dependencies into $(VENDOR_DIR)..."
-	@composer update --no-dev --no-progress --no-interaction --ignore-platform-req=php
+	@$(MAKE) --no-print-directory dist-dependencies
 	@git archive --prefix=$(MODULE_NAME)/ "$$(cat $(MODULE_NAME).commit)" --format=tar | tar -x
-	@if [ ! -d $(MODULE_BASE_PATH) ]; then \
-		echo "Error: $(MODULE_BASE_PATH) not found after composer install."; \
-		echo "Check composer.json vendor-dir config and the require section for $(MODULE_BASE_PKG)."; \
-		exit 1; \
-	fi
 	@mkdir -p $(MODULE_NAME)/vendor/magicsunday/webtrees-module-base
-	@cp -rL $(MODULE_BASE_PATH)/src $(MODULE_NAME)/vendor/magicsunday/webtrees-module-base/src
+	@cp -rL $(DIST_BASE_PATH)/src $(MODULE_NAME)/vendor/magicsunday/webtrees-module-base/src
 ifneq ($(strip $(SHARED_VIEWS)),)
 	@mkdir -p $(MODULE_NAME)/vendor/magicsunday/webtrees-module-base/resources/views
 	@for view in $(SHARED_VIEWS); do \
-		[ -f $(MODULE_BASE_PATH)/resources/views/$$view.phtml ] \
-			|| { echo "Error: shared view $$view is missing from $(MODULE_BASE_PATH)/resources/views."; exit 1; }; \
-		cp -L $(MODULE_BASE_PATH)/resources/views/$$view.phtml \
+		[ -f $(DIST_BASE_PATH)/resources/views/$$view.phtml ] \
+			|| { echo "Error: shared view $$view is missing from $(DIST_BASE_PATH)/resources/views."; exit 1; }; \
+		cp -L $(DIST_BASE_PATH)/resources/views/$$view.phtml \
 			$(MODULE_NAME)/vendor/magicsunday/webtrees-module-base/resources/views/$$view.phtml \
 			|| exit 1; \
 	done
 endif
-	@cp -L $(MODULE_BASE_PATH)/LICENSE $(MODULE_NAME)/vendor/magicsunday/webtrees-module-base/LICENSE
+	# The tests ran against the module base in the vendor directory, so the bundled one must not differ from it.
+	@for directory in src $(if $(strip $(SHARED_VIEWS)),resources/views); do \
+		diff -r $(MODULE_BASE_PATH)/$$directory $(DIST_BASE_PATH)/$$directory >/dev/null \
+			|| { echo "Error: $(MODULE_BASE_PATH) is not the module base that composer.lock names. Run 'composer install' and the tests again."; exit 1; }; \
+	done
+	@cp -L $(DIST_BASE_PATH)/LICENSE $(MODULE_NAME)/vendor/magicsunday/webtrees-module-base/LICENSE
 	@echo "  Bundled $(MODULE_BASE_PKG) (src, LICENSE and the shared views of SHARED_VIEWS) into vendor/"
-	@$(MAKE) --no-print-directory dist-base-version
+	@$(MAKE) --no-print-directory dist-versions
 	@find $(MODULE_NAME)/vendor -name composer.json -delete
 	@rm -f $(MODULE_NAME)/composer.json
 	@echo "  Scoping module-base namespace with prefix $(SCOPE_NS)..."
@@ -260,14 +266,33 @@ dist-stamp:
 	@zip --quiet -z $(MODULE_NAME).zip < $(MODULE_NAME).commit
 	@rm -f $(MODULE_NAME).commit
 
-## Write the version that composer resolved for the bundled module base into the bundled copy, so the archive
-## says which module base it carries. Run by dist, it reads the composer metadata of the build and stops when
-## that holds no release version of the module base.
-dist-base-version:
-	@version=$$(jq -r --arg package '$(MODULE_BASE_PKG)' 'first(.packages[] | select(.name == $$package) | .version) // empty' $(VENDOR_DIR)/composer/installed.json); \
-	[[ "$$version" =~ $(MODULE_BASE_VERSION_PATTERN) ]] \
-		|| { echo "Error: no well-formed version of the module base $(MODULE_BASE_PKG) in $(VENDOR_DIR)/composer/installed.json"; exit 1; }; \
-	printf '%s\n' "$$version" > $(MODULE_NAME)/vendor/$(MODULE_BASE_PKG)/VERSION
+## Install the runtime dependencies of composer.lock into a directory of their own, so the vendor directory of the
+## checkout keeps its development tools. Run by dist. An install from a lock file does not look at the security
+## advisories, so the audit in front of it stops the build.
+dist-dependencies:
+	@if [ ! -f composer.lock ] || [ ! -d $(MODULE_BASE_PATH)/src ]; then \
+		echo "Error: composer.lock or $(MODULE_BASE_PATH) is missing. Run 'composer install' and the tests before 'make dist'."; \
+		exit 1; \
+	fi
+	@echo "  Installing the locked composer runtime dependencies into $(DIST_BUILD)..."
+	@rm -rf .build/dist
+	@mkdir -p $(DIST_BUILD)
+	@cp composer.json composer.lock $(DIST_BUILD)/
+	@cd $(DIST_BUILD) \
+		&& composer audit --locked --no-dev --abandoned=ignore --no-interaction \
+		&& composer install --no-dev --no-progress --no-interaction
+
+## Write the list of the bundled packages of the magicsunday account, each with its version and commit, into the
+## archive. Run by dist, it reads the composer metadata of the build and the package-lock.json of the build commit.
+## The packages that the chart library brings along follow from that commit, because package-lock.json is tracked. A
+## module without the chart library lists the module base alone.
+dist-versions:
+	@jq -n --indent 4 --arg base '$(MODULE_BASE_PKG)' --arg chart '$(CHART_LIB_PKG)' \
+		--slurpfile composer $(DIST_BUILD)/$(VENDOR_DIR)/composer/installed.json \
+		--slurpfile npm <(git show "$$(cat $(MODULE_NAME).commit):package-lock.json") \
+		'[($$composer[0].packages[] | select(.name == $$base) | {name, version, reference: .dist.reference}), ($$npm[0].packages["node_modules/" + $$chart] // empty | {name: $$chart, version, reference: (.resolved // "" | split("#")[1])})]' \
+		> $(MODULE_NAME)/$(VERSIONS_FILE)
+	@$(call check_versions,$(MODULE_NAME)/$(VERSIONS_FILE))
 
 ## Smoke-test the just-built distribution zip. Asserts required entries
 ## are present and forbidden ones absent. Suitable for CI on every push.
@@ -279,11 +304,8 @@ dist-smoke:
 	fi
 	@build_commit=$$(unzip -z $(MODULE_NAME).zip | tail -n 1); \
 	grep -Eq '^[0-9a-f]{40}$$' <<<"$$build_commit" || { echo "Error: the zip carries no build commit, run 'make dist' to stamp it"; exit 1; }
-	@base_version=$$(unzip -p $(MODULE_NAME).zip vendor/$(MODULE_BASE_PKG)/VERSION 2>/dev/null); \
-	[[ "$$base_version" =~ $(MODULE_BASE_VERSION_PATTERN) ]] \
-		|| { echo "Error: the zip carries no well-formed module base version, run 'make dist' to record it"; exit 1; }
 	@paths=$$(unzip -Z1 $(MODULE_NAME).zip); \
-	for f in module.php LICENSE; do \
+	for f in module.php LICENSE $(VERSIONS_FILE); do \
 		grep -Fxq "$$f" <<<"$$paths" || { echo "Error: required file missing from zip: $$f"; exit 1; }; \
 	done; \
 	for prefix in \
@@ -323,14 +345,15 @@ dist-smoke:
 	fi
 	# Beyond the entry-list checks above: actually EXTRACT the zip and verify the
 	# unpacked tree — module.php parses, key files are non-empty, the versioned JS
-	# bundle is present and non-empty, and every bundled module-base src/ dir holds
+	# bundle is present and non-empty, every bundled module-base src/ dir holds
 	# real PHP files (a truncated/empty bundle or a missing namespace dir passes a
-	# name-only listing but fails here).
+	# name-only listing but fails here), and webtrees can load the module.
 	@tmp=$$(mktemp -d); trap '[ -n "$$tmp" ] && rm -rf "$$tmp"' EXIT; \
 	unzip -q $(MODULE_NAME).zip -d "$$tmp" || { echo "Error: $(MODULE_NAME).zip failed to extract"; exit 1; }; \
 	for f in module.php LICENSE; do \
 		[ -s "$$tmp/$$f" ] || { echo "Error: $$f missing or empty in extracted zip"; exit 1; }; \
 	done; \
+	$(call check_versions,"$$tmp/$(VERSIONS_FILE)"); \
 	php -l "$$tmp/module.php" >/dev/null 2>&1 || { echo "Error: extracted module.php does not parse"; exit 1; }; \
 	bundle=$$(ls "$$tmp"/resources/js/$(JS_NAME)-[0-9]*.min.js 2>/dev/null | head -1); \
 	[ -s "$$bundle" ] || { echo "Error: versioned JS bundle missing or empty in extracted resources/js/"; exit 1; }; \
@@ -351,8 +374,23 @@ dist-smoke:
 			echo "Error: bundled SharedViews.php still registers the unscoped view namespace"; \
 			exit 1; \
 		fi; \
-	fi
-	@echo -e "${FGREEN} ✔${FRESET} dist-smoke passed: $(MODULE_NAME).zip extracts to a well-formed module"
+	fi; \
+	autoload="$(CURDIR)/$(DIST_BUILD)/$(VENDOR_DIR)/autoload.php"; \
+	[ -f "$$autoload" ] || { echo "Error: $$autoload not found, run 'make dist' first"; exit 1; }; \
+	php Make/helper/start-module.php "$$autoload" "$$tmp/module.php" \
+		|| { echo "Error: the extracted module does not start"; exit 1; }
+	@echo -e "${FGREEN} ✔${FRESET} dist-smoke passed: $(MODULE_NAME).zip extracts to a module that starts"
+
+# Stop unless the given file lists the bundled packages, each with a release version and a full commit hash. These are
+# the module base and, when package.json requires it, the chart library. Usage:
+#   $(call check_versions,FILE)
+define check_versions
+jq -e --arg base '$(MODULE_BASE_PKG)' --arg chart '$(CHART_LIB_PKG)' --arg pattern '$(BUNDLED_VERSION_PATTERN)' \
+	--slurpfile module package.json \
+	'map(.name) == [$$base] + ($$module[0].dependencies // {} | if has($$chart) then [$$chart] else [] end) and all(.[]; (.version // "" | test($$pattern)) and (.reference // "" | test("^[0-9a-f]{40}$$")))' \
+	$(1) >/dev/null 2>&1 \
+	|| { echo "Error: $(VERSIONS_FILE) does not name a release version and a commit for every bundled package"; exit 1; }
+endef
 
 # Atomic JSON edit with cleanup on failure + post-write assertion. Usage:
 #   $(call jq_edit,FILE,WRITE_EXPR,ARGS,VERIFY_EXPR)
@@ -637,8 +675,7 @@ release-dry-run:
 	# Run the rehearsal capturing its own status, then ALWAYS restore the tree, and
 	# exit with the rehearsal's status. A cleanup failure must not mask a failed run
 	# (nor a passing run a failed cleanup), and the closing message must tell the
-	# truth. `.build/vendor` is left at --no-dev by `dist`; the next release-bootstrap
-	# re-provisions it on demand.
+	# truth.
 	@rc=0; { \
 		echo -e "${FYELLOW}[dry-run 1/4]${FRESET} Running the full CI test suite..." && \
 		npm ci && \
